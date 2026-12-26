@@ -24,3 +24,17 @@ inline void distanceAndBearing(LatLon from, LatLon to, float &meters, float &bea
   meters = (float)sqrt(north * north + east * east);
   bearingDeg = wrap360((float)atan2(east, north) * DEG);
 }
+
+// Moves a point by meters north and east, and the other way around.
+struct Offset { float north = 0, east = 0; };
+
+inline LatLon moved(LatLon p, Offset by) {
+  double lonScale = cos(p.lat * 1e-7 / 57.29577951308232);
+  return {p.lat + (int32_t)lround(by.north / 0.0111194927), p.lon + (int32_t)lround(by.east / 0.0111194927 / lonScale)};
+}
+inline Offset offsetBetween(LatLon from, LatLon to) {
+  float m, deg;
+  distanceAndBearing(from, to, m, deg);
+  return {m * cosf(deg / DEG), m * sinf(deg / DEG)};
+}
+inline float distanceM(LatLon a, LatLon b) { float m, deg; distanceAndBearing(a, b, m, deg); return m; }

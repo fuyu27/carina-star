@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <SPI.h>
 #include <Wire.h>
+#include "driver/gpio.h"
 #include "config.h"
 #include "gfx.h"
 #include "gps.h"
@@ -195,6 +196,14 @@ class Gps {
     uint8_t b[32];
     Serial1.write(b, GpsParser::buildSleep(b));
     Serial1.flush();
+    leaveOn();
+  }
+
+  // Before deep sleep. Holds the wire still, because any twitch on it wakes a sleeping GPS.
+  void leaveOn() {
+    Serial1.flush();
+    gpio_hold_en((gpio_num_t)PIN_GPS_TX);
+    Serial1.end();
   }
 
  private:
@@ -209,6 +218,7 @@ class Gps {
     index_ = (index_ + 1) % BAUD_COUNT;
     Serial1.end();
     Serial1.begin(BAUDS[index_], SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX);
+    gpio_hold_dis((gpio_num_t)PIN_GPS_TX);  // it was held still during sleep
     triedAt_ = now;
     static const uint8_t wake[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
     Serial1.write(wake, sizeof(wake));
@@ -221,4 +231,8 @@ class Gps {
   }
 };
 
-inline float readBatteryVolts() { return analogReadMilliVolts(PIN_BATTERY) * 3 / 1000.0f; }
+inline float readBatteryVolts() {
+  uint32_t sum = 0;
+  for (int i = 0; i < 16; i++) sum += analogReadMilliVolts(PIN_BATTERY);
+  return sum / 16 * 3 / 1000.0f;
+}

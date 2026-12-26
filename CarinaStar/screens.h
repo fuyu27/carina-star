@@ -6,8 +6,8 @@
 #include "gfx.h"
 #include "pixels.h"
 
-enum class Screen { Hello, Home, ConfirmSave, Message, Menu, Intro, Calibrate, North };
-enum class Home { NoCompass, NoCar, Saving, WaitingForGps, Guide, Arrived };
+enum class Screen { Hello, Home, ConfirmSave, Message, Menu, Intro, Calibrate, LayFlat, StandUp };
+enum class Home { NoCompass, NoCar, Saving, WaitingForGps, Guide, Parked, Arrived, Riding, Parking };
 enum class Mood { Happy, Joy, Love, Wink, Sleepy, Dizzy, Sad };
 
 struct View {
@@ -28,13 +28,15 @@ struct View {
   float progress = 0;      // calibration
   bool interference = false;
   const char *top = "", *bottom = "";  // words for Message
+  bool canUndo = false;                // offer the last spot when saving again
   Mood mood = Mood::Happy;             // face for Message
 };
 
 // Buttons, shared with the touch code.
-constexpr int MENU_Y[3] = {72, 120, 168};
-constexpr int MENU_H = 42, MENU_W = 174;
-constexpr int CONFIRM_SAVE_Y = 126, CONFIRM_KEEP_Y = 174;
+constexpr int MENU_Y[3] = {78, 120, 162};
+constexpr int MENU_H = 36, MENU_W = 174;
+constexpr int SETUP_Y = 99, OFF_Y = 144;  // the menu
+constexpr int CONFIRM_SAVE_Y = 129, CONFIRM_KEEP_Y = 171;
 constexpr float AIMED_DEG = 15;  // the arrow turns green inside this angle
 
 inline float wave(uint32_t now, float period, float phase = 0) {
@@ -251,6 +253,20 @@ inline void formatDistance(float m, bool feet, char *num, size_t n, const char *
   }
 }
 
+// Rough charge left in a one-cell lithium battery, in steps of 5%.
+inline int batteryPercent(float volts) {
+  static const float curve[][2] = {{3.30f, 0}, {3.60f, 8}, {3.68f, 18}, {3.73f, 30}, {3.78f, 45},
+                                   {3.85f, 58}, {3.95f, 75}, {4.05f, 88}, {4.15f, 100}};
+  constexpr int n = sizeof(curve) / sizeof(curve[0]);
+  if (volts <= curve[0][0]) return 0;
+  for (int i = 1; i < n; i++) {
+    if (volts > curve[i][0]) continue;
+    float t = (volts - curve[i - 1][0]) / (curve[i][0] - curve[i - 1][0]);
+    return (int)((curve[i - 1][1] + t * (curve[i][1] - curve[i - 1][1])) / 5 + 0.5f) * 5;
+  }
+  return 100;
+}
+
 // A button. The bright one is the usual choice.
 inline void drawButton(int y, bool bright) {
   int h = MENU_H / 3, w = MENU_W / 3, x = 40 - w / 2, top = y / 3 - h / 2;
@@ -267,7 +283,7 @@ inline void drawGuide(Canvas &g, const View &v) {
   float rel = wrap180(v.carBearing - v.heading), dt = (v.now - last) * 0.001f;
   last = v.now;
   if (dt > 0.5f) shown = rel;
-  else shown = wrap180(shown + wrap180(rel - shown) * least(1, dt * 12));
+  else shown = wrap180(shown + wrap180(rel - shown) * least(1, dt * 7));
   bool go = v.aimed && !v.stale;
 
   art.clear(color::sky0);
@@ -329,7 +345,36 @@ inline void drawHome(Canvas &g, const View &v) {
       drawStar(40, 28 - 3 * fabsf(wave(t, 1.4f)), 12, 10 * wave(t, 1.4f), Face::Happy, t);
       twinkles(40, 28, 19, t);
       art.show(g);
-      words(g, v, "you made it", color::gold, "car is here", color::cream);
+      words(g, v, "you made it", color::gold, "look around", color::cream);
+      break;
+
+    case Home::Parked:
+      drawGround();
+      art.sprite(carSide, 23, GROUND - 14);
+      drawStar(40, 27 + bob, 12, 3 * wave(t, 4), Face::Awake, t);
+      twinkles(40, 27, 19, t);
+      art.show(g);
+      words(g, v, "car is saved", color::gold, "off you go", color::cream);
+      break;
+
+    case Home::Riding: {
+      // The road runs by under the car.
+      drawGround();
+      for (int i = 0; i < 5; i++) art.rect(78 - (int)(t / 45 + i * 19) % 95, GROUND + 6, 8, 2, color::groundEdge);
+      art.sprite(carSide, 23, GROUND - 14 - (int)(t / 260 % 2));
+      drawStar(40, 27 + bob, 12, 0, Face::Happy, t);
+      art.show(g);
+      words(g, v, "enjoy the ride", color::gold, "I'll save the spot", color::cream);
+      break;
+    }
+
+    case Home::Parking:
+      drawGround();
+      art.sprite(carSide, 23, GROUND - 14);
+      drawStar(40, 27, 12, 0, Face::Awake, t);
+      for (int i = 0; i < 3; i++) art.rect(34 + i * 5, GROUND + 6, 2, 2, (int)(t / 300 % 4) > i ? color::gold : color::groundEdge);
+      art.show(g);
+      words(g, v, "car is off", color::gold, "saving the spot", color::cream);
       break;
 
     default: {  // Saving, WaitingForGps
@@ -395,6 +440,15 @@ inline void drawScreen(Canvas &g, const View &v) {
     case Screen::Message: drawMessage(g, v, t); break;
     case Screen::ConfirmSave:
       drawSky(now);
+      if (v.canUndo) {
+        for (int i = 0; i < 3; i++) drawButton(MENU_Y[i], i == 0);
+        art.show(g);
+        g.textCentered(fontSmall, 120, MENU_Y[0] - 1, "yes, here", color::ink);
+        shadowCentered(g, fontSmall, MENU_Y[1] - 2, "last spot", color::cream);
+        shadowCentered(g, fontSmall, MENU_Y[2] - 2, "no, go back", color::cream);
+        rimTop.draw(g, "new spot?", color::gold, now, v.since);
+        break;
+      }
       art.sprite(carSide, 23, 17);
       drawButton(CONFIRM_SAVE_Y, true);
       drawButton(CONFIRM_KEEP_Y, false);
@@ -405,12 +459,17 @@ inline void drawScreen(Canvas &g, const View &v) {
       break;
     case Screen::Menu:
       art.clear(color::sky0);
-      for (int y : MENU_Y) drawButton(y, false);
+      drawButton(SETUP_Y, false);
+      drawButton(OFF_Y, false);
       art.show(g);
-      shadowCentered(g, fontSmall, MENU_Y[0] - 2, "set compass", color::cream);
-      shadowCentered(g, fontSmall, MENU_Y[1] - 2, "set north", color::cream);
-      shadowCentered(g, fontSmall, MENU_Y[2] - 2, "turn off", color::cream);
-      words(g, v, "menu", color::soft, "back", color::gold);
+      shadowCentered(g, fontSmall, SETUP_Y - 2, "set compass", color::cream);
+      shadowCentered(g, fontSmall, OFF_Y - 2, "turn off", color::cream);
+      {
+        int left = batteryPercent(v.batteryV);
+        if (v.batteryV < 2.5f) snprintf(buf, sizeof(buf), "no battery");
+        else snprintf(buf, sizeof(buf), "battery %d%%", left);
+        words(g, v, buf, left > 40 ? color::leafLight : (left > 15 ? color::gold : color::redLight), "back", color::gold);
+      }
       break;
     case Screen::Intro:
       drawSky(now);
@@ -433,12 +492,32 @@ inline void drawScreen(Canvas &g, const View &v) {
       shadowCentered(g, fontSmall, 166, buf, color::cream);
       words(g, v, "roll me around", color::gold, "every direction", color::cream);
       break;
-    case Screen::North:
-      drawSky(now);
-      drawCompass(40, 34, 15, 8 * wave(now, 1.6f));
+    case Screen::LayFlat:
+      // The handheld from the side, coming to rest on a table.
+      art.clear(color::sky0);
+      drawStars(now, 40);
+      art.rect(12, 52, 56, 3, color::goldDark);
+      art.rect(12, 55, 56, 1, color::ink);
+      {
+        int y = 45 - (int)(10 * most(0, wave(now, 3)));
+        art.rect(26, y, 28, 6, color::gold);
+        art.rect(26, y, 28, 2, color::goldLight);
+        art.rect(33, y - 1, 14, 1, color::cream);
+      }
       art.show(g);
-      shadowCentered(g, fontSmall, 172, "top to north", color::cream);
-      words(g, v, "lay me flat", color::cream, "then tap", color::gold);
+      words(g, v, "lay me flat", color::gold, "screen facing up", color::cream);
+      break;
+    case Screen::StandUp:
+      drawSky(now);
+      {
+        int y = 12 - (int)(2 * wave(now, 1.2f));   // an arrow at the top point
+        for (int i = 0; i < 4; i++) art.rect(40 - i, y + i, 2 * i, 1, color::leafLight);
+        art.rect(39, y + 4, 2, 4, color::leaf);
+      }
+      drawStar(40, 43, 19, 0, Face::Happy, now);
+      art.rect(12, 62, 56, 2, color::goldDark);
+      art.show(g);
+      words(g, v, "stand me up", color::gold, "USB at the bottom", color::cream);
       break;
   }
 }

@@ -14,11 +14,15 @@ constexpr bool FLIP_SCREEN = false;
 constexpr float DECLINATION_DEG = -7.0f;
 
 constexpr bool  USE_FEET = true;              // false shows meters and km
-constexpr float ARRIVE_RADIUS_M = 8.0f;       // "You're here" inside this distance
-constexpr float SAVE_MAX_ERROR_M = 15.0f;     // wait for GPS at least this good before saving
+constexpr float ARRIVE_RADIUS_M = 8.0f;       // "you made it" inside this distance (up to 12 when the GPS is poor)
+constexpr float SAVE_GOOD_ERROR_M = 6.0f;     // saves right away when the GPS is this good
+constexpr float SAVE_MAX_ERROR_M = 15.0f;     // otherwise takes this after a short wait
+constexpr uint32_t SAVE_SETTLE_MS = 12000;
 constexpr float SAVE_FALLBACK_ERROR_M = 50.0f;           // accepted once the wait below is over
 constexpr uint32_t SAVE_FALLBACK_AFTER_MS = 45000;
-constexpr uint32_t AUTO_OFF_MS = 5UL * 60UL * 1000UL;   // sleep after this long with no touch
+constexpr uint32_t SAVE_GIVE_UP_MS = 5UL * 60UL * 1000UL;   // stop trying to save after this long
+constexpr uint32_t AUTO_OFF_MS = 5UL * 60UL * 1000UL;    // sleep after this long with no touch
+constexpr float WALK_STEP_M = 25.0f;          // getting this much closer to the car counts as a touch
 constexpr uint8_t BACKLIGHT = 200;            // 0 to 255
 
 // ---------- Your wiring (the 12-pin cable) ----------

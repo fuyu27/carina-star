@@ -14,6 +14,9 @@ struct GpsData {
   float errorM = 999;     // estimated position error
   int satellites = 0;
   uint32_t fixAt = 0;     // time of the last good fix
+  uint32_t fixes = 0;     // counts the good fixes
+  bool hasSpeed = false;  // only u-blox messages carry it
+  Offset speed;           // meters per second
   uint32_t messageAt = 0; // time of the last valid message, fix or not
   bool everMessage = false;
 };
@@ -105,7 +108,10 @@ class GpsParser {
     data.pos.lon = i32(24);
     data.pos.lat = i32(28);
     data.errorM = (uint32_t)i32(40) * 0.001f;
+    data.hasSpeed = true;
+    data.speed = {i32(48) * 0.001f, i32(52) * 0.001f};
     data.fixAt = now;
+    data.fixes++;
   }
 
   // ----- NMEA -----
@@ -154,7 +160,9 @@ class GpsParser {
     data.pos.lon = degrees7(f[4], f[5][0] == 'W');
     float hdop = f[8][0] ? atof(f[8]) : 5;
     data.errorM = fmaxf(3.0f, hdop * 4.0f);  // rough guess
+    data.hasSpeed = false;
     data.fixAt = now;
+    data.fixes++;
     return true;
   }
 
